@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-phpredis-array` will be documented in this file.
 
+## 1.0.1
+
+- Array connections close all nodes after any `RedisException` in `command()` and `eval()`, phpredis reconnects them
+  on the next command. 0.1.0 fixed this only for non-array connections: after a read timeout an array connection kept
+  the out-of-sync socket and returned replies of previous commands.
+
 ## 1.0.0
 
 - Array connections run `eval()` and `evalsha()` on the node of the script's keys. RedisArray routed EVAL

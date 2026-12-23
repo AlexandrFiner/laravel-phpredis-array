@@ -19,7 +19,11 @@ $log = $argv[1];
     default => throw new InvalidArgumentException("Unknown cut point: {$argv[2]}"),
 };
 
-$server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+// RedisArray in phpredis 6.2.0 cannot connect to ports above 32767, so an ephemeral port does not fit
+$server = false;
+for ($attempt = 0; $server === false && $attempt < 20; $attempt++) {
+    $server = @stream_socket_server('tcp://127.0.0.1:' . random_int(20000, 32767), $errno, $errstr);
+}
 if ($server === false) {
     fwrite(STDERR, "$errstr\n");
     exit(1);
