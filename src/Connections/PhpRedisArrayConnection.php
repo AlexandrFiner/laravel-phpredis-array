@@ -2,8 +2,10 @@
 
 namespace LaravelPhpRedisArray\Connections;
 
+use Closure;
 use Illuminate\Redis\Connections\PhpRedisConnection;
 use InvalidArgumentException;
+use RedisException;
 
 class PhpRedisArrayConnection extends PhpRedisConnection
 {
@@ -17,6 +19,20 @@ class PhpRedisArrayConnection extends PhpRedisConnection
      * @phpstan-ignore property.phpDocType (the connection wraps RedisArray, Laravel documents the client as Redis)
      */
     protected $client;
+
+    /**
+     * Run a command against the Redis database.
+     *
+     * @param  string  $method
+     * @param  array  $parameters
+     * @return mixed
+     *
+     * @throws \RedisException
+     */
+    public function command($method, array $parameters = [])
+    {
+        return $this->closeNodesOnException(fn () => parent::command($method, $parameters));
+    }
 
     /**
      * RedisArray cannot route phpredis _pack/_serialize for integer arguments.
@@ -51,6 +67,7 @@ class PhpRedisArrayConnection extends PhpRedisConnection
      * @return mixed
      *
      * @throws \InvalidArgumentException
+     * @throws \RedisException
      */
     public function eval($script, $numberOfKeys, ...$arguments)
     {
@@ -60,7 +77,9 @@ class PhpRedisArrayConnection extends PhpRedisConnection
             return parent::eval($script, $numberOfKeys, ...$arguments);
         }
 
-        return $this->client->_instance($this->nodeForKeys($keys))->eval($script, $arguments, (int) $numberOfKeys);
+        $node = $this->client->_instance($this->nodeForKeys($keys));
+
+        return $this->closeNodesOnException(fn () => $node->eval($script, $arguments, (int) $numberOfKeys));
     }
 
     /**
@@ -117,6 +136,31 @@ class PhpRedisArrayConnection extends PhpRedisConnection
             $async
                 ? $this->command('rawCommand', [$master, 'flushdb', 'async'])
                 : $this->command('flushdb', [$master]);
+        }
+    }
+
+    /**
+     * Run the given callback and close the connections to all nodes if it throws a RedisException.
+     *
+     * After a read timeout the rest of the reply may still arrive on the open socket and be read
+     * as the answer to the next command. The exception does not tell which node failed, so all of
+     * them are closed. phpredis reconnects a closed node on its next command with the same options.
+     *
+     * @param  \Closure  $call
+     * @return mixed
+     *
+     * @throws \RedisException
+     */
+    private function closeNodesOnException(Closure $call): mixed
+    {
+        try {
+            return $call();
+        } catch (RedisException $e) {
+            foreach ($this->client->_hosts() as $host) {
+                rescue(fn () => $this->client->_instance($host)->close(), report: false);
+            }
+
+            throw $e;
         }
     }
 }

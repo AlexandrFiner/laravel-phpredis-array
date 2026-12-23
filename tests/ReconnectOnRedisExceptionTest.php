@@ -4,6 +4,7 @@ namespace LaravelPhpRedisArray\Tests;
 
 use Closure;
 use Illuminate\Redis\Connections\PhpRedisConnection;
+use LaravelPhpRedisArray\Connections\PhpRedisArrayConnection;
 use LaravelPhpRedisArray\Connectors\PhpRedisConnector;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -70,7 +71,54 @@ class ReconnectOnRedisExceptionTest extends TestCase
         $this->assertSame(1, $this->logged('EVAL'), 'command was retried');
     }
 
+    public static function splitArrayReplies(): array
+    {
+        $command = static fn (PhpRedisArrayConnection $connection) => $connection->eval('return 1', 0);
+        $evalByKey = static fn (PhpRedisArrayConnection $connection) => $connection->eval('return 1', 1, 'key');
+
+        return [
+            'command, cut between elements' => [$command, 'element'],
+            'command, cut inside element length' => [$command, 'length'],
+            'eval by key, cut between elements' => [$evalByKey, 'element'],
+            'eval by key, cut inside element length' => [$evalByKey, 'length'],
+        ];
+    }
+
+    #[DataProvider('splitArrayReplies')]
+    public function test_array_node_is_reconnected_after_reply_is_cut_by_read_timeout(Closure $call, string $cut): void
+    {
+        $connection = (new PhpRedisConnector())->connectToArray([
+            'servers' => [['host' => '127.0.0.1', 'port' => $this->startFakeServer($cut)]],
+            'read_timeout' => 0.2,
+            'array_options' => ['lazy_connect' => true],
+        ], [], ['database' => 3, 'prefix' => 'prefix:']);
+
+        try {
+            $call($connection);
+            $this->fail('RedisException was not thrown');
+        } catch (RedisException) {
+        }
+
+        // let the rest of the cut reply reach the old socket
+        usleep(600000);
+
+        $this->assertSame('prefix:after', $connection->get('after'));
+        $this->assertSame(2, $this->logged('accept'), 'node was not reconnected');
+        $this->assertSame(2, $this->logged('SELECT'), 'database was not selected again');
+        $this->assertSame(1, $this->logged('EVAL'), 'command was retried');
+    }
+
     private function connectToFakeServer(string $cut): PhpRedisConnection
+    {
+        return (new PhpRedisConnector())->connect([
+            'host' => '127.0.0.1',
+            'port' => $this->startFakeServer($cut),
+            'timeout' => 1,
+            'read_timeout' => 0.2,
+        ], []);
+    }
+
+    private function startFakeServer(string $cut): int
     {
         $this->log = tempnam(sys_get_temp_dir(), 'fake-redis-');
         $this->server = proc_open(
@@ -84,12 +132,7 @@ class ReconnectOnRedisExceptionTest extends TestCase
             throw new RuntimeException('Fake Redis server did not start');
         }
 
-        return (new PhpRedisConnector())->connect([
-            'host' => '127.0.0.1',
-            'port' => $port,
-            'timeout' => 1,
-            'read_timeout' => 0.2,
-        ], []);
+        return $port;
     }
 
     private function logged(string $line): int
