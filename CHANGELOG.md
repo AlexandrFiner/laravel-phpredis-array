@@ -2,6 +2,12 @@
 
 All notable changes to `laravel-phpredis-array` will be documented in this file.
 
+## 1.0.2
+
+- After a `RedisException` array connections close only the nodes that are still connected. `close()` on a node phpredis
+  has already disconnected connects to it again first, so in 1.0.1 a command to a hung node took twice the read timeout
+  to fail.
+
 ## 1.0.1
 
 - Array connections close all nodes after any `RedisException` in `command()` and `eval()`, phpredis reconnects them

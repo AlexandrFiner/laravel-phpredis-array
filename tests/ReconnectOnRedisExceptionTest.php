@@ -108,6 +108,27 @@ class ReconnectOnRedisExceptionTest extends TestCase
         $this->assertSame(1, $this->logged('EVAL'), 'command was retried');
     }
 
+    public function test_disconnected_array_node_is_not_connected_again_to_be_closed(): void
+    {
+        $connection = (new PhpRedisConnector())->connectToArray([
+            'servers' => [['host' => '127.0.0.1', 'port' => $this->startFakeServer('hang')]],
+            'array_options' => ['lazy_connect' => true, 'read_timeout' => 0.2],
+        ], [], []);
+
+        for ($i = 0; $i < 2; $i++) {
+            try {
+                $connection->get('key');
+                $this->fail('RedisException was not thrown');
+            } catch (RedisException) {
+            }
+        }
+
+        // let the server log the last connection
+        usleep(100000);
+
+        $this->assertSame(2, $this->logged('accept'), 'node was connected again only to be closed');
+    }
+
     private function connectToFakeServer(string $cut): PhpRedisConnection
     {
         return (new PhpRedisConnector())->connect([
