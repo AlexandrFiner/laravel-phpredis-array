@@ -7,7 +7,7 @@
  * so a client with a short read_timeout gives up in the middle of it while the rest of the reply
  * is still on its way. argv[2] picks where the reply is cut: between the elements or inside the
  * length line of the second one. (A cut inside a payload makes phpredis close the socket itself.)
- * GET <key> replies with <key>, everything else with +OK.
+ * GET <key> replies with <key>, everything else with +OK. With "hang" no command gets a reply.
  *
  * Clients are served one after another. Prints the listening port on the first line of
  * STDOUT and appends "accept" / "<COMMAND>" lines to the log file passed as argv[1].
@@ -16,6 +16,7 @@ $log = $argv[1];
 [$head, $tail] = match ($argv[2] ?? 'element') {
     'element' => ["*2\r\n\$5\r\nfirst\r\n", "\$4\r\ntail\r\n"],
     'length' => ["*2\r\n\$5\r\nfirst\r\n\$", "4\r\ntail\r\n"],
+    'hang' => ['', ''],
     default => throw new InvalidArgumentException("Unknown cut point: {$argv[2]}"),
 };
 
@@ -51,6 +52,10 @@ while ($client = @stream_socket_accept($server, 5)) {
 
         $command = strtoupper($args[0]);
         file_put_contents($log, $command . "\n", FILE_APPEND);
+
+        if (($argv[2] ?? null) === 'hang') {
+            continue;
+        }
 
         if ($command === 'EVAL') {
             fwrite($client, $head);

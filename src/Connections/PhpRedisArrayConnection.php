@@ -157,7 +157,14 @@ class PhpRedisArrayConnection extends PhpRedisConnection
             return $call();
         } catch (RedisException $e) {
             foreach ($this->client->_hosts() as $host) {
-                rescue(fn () => $this->client->_instance($host)->close(), report: false);
+                rescue(function () use ($host) {
+                    $node = $this->client->_instance($host);
+
+                    // close() on a node phpredis has already disconnected connects to it again first
+                    if ($node->isConnected()) {
+                        $node->close();
+                    }
+                }, report: false);
             }
 
             throw $e;
